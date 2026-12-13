@@ -1,0 +1,14 @@
+/dist/
+/local-speech/
+/测试结果/
+/selftest.txt
+__pycache__/
+*.py[cod]
+*.wav
+*.mp3
+*.log
+*.zip
+settings.json
+.env
+.env.*
+.vs/
