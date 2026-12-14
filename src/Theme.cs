@@ -111,6 +111,21 @@ public static class Ui {
         using (var pen = new Pen(color, width)) g.DrawPath(pen, path);
     }
 
+    public static void DrawField(Graphics g, Rectangle bounds, Color fill, bool active) {
+        if (bounds.Width <= 0 || bounds.Height <= 0) return;
+        // Keep both edges on pixel boundaries, entirely inside the control.
+        int thickness = active ? 2 : 1;
+        int radius = S(10);
+        var state = g.Save();
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = PixelOffsetMode.Half;
+        FillRound(g, bounds, radius, active ? Indigo : Line);
+        bounds.Inflate(-thickness, -thickness);
+        if (bounds.Width > 0 && bounds.Height > 0)
+            FillRound(g, bounds, radius - thickness, fill);
+        g.Restore(state);
+    }
+
     public static void Gradient(Graphics g, RectangleF rect, Color from, Color to, float angle) {
         if (rect.Width <= 0 || rect.Height <= 0) return;
         using (var brush = new LinearGradientBrush(rect, from, to, angle)) g.FillRectangle(brush, rect);
@@ -468,11 +483,7 @@ public sealed class TextField : Panel {
     }
 
     protected override void OnPaint(PaintEventArgs e) {
-        var g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        var rect = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
-        Ui.FillRound(g, rect, Ui.S(10), Ui.Content);
-        Ui.StrokeRound(g, rect, Ui.S(10), focused ? Ui.Indigo : Ui.Line, focused ? 1.6f : 1f);
+        Ui.DrawField(e.Graphics, ClientRectangle, Ui.Content, focused);
     }
 }
 
@@ -587,6 +598,7 @@ public sealed class Dropdown : Control {
                 DropShadowEnabled = true,
                 Padding = new Padding(0, Ui.S(6), 0, Ui.S(6))
             };
+            menu.VisibleChanged += delegate { Invalidate(); };
         }
         if (menu.Visible) { menu.Close(); return; }
         menu.BackColor = Ui.Card;
@@ -629,10 +641,9 @@ public sealed class Dropdown : Control {
     protected override void OnPaint(PaintEventArgs e) {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        var rect = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
-        bool highlight = Enabled && hover;
-        Ui.FillRound(g, rect, Ui.S(10), highlight ? Ui.SoftIndigo : Ui.Content);
-        Ui.StrokeRound(g, rect, Ui.S(10), highlight || (Focused && ShowFocusCues) ? Ui.Indigo : Ui.Line, 1f);
+        bool highlight = Enabled && (hover || (menu != null && menu.Visible));
+        Ui.DrawField(g, ClientRectangle, highlight ? Ui.SoftIndigo : Ui.Content,
+            highlight || (Focused && ShowFocusCues));
         var text = SelectedItem ?? placeholder;
         TextRenderer.DrawText(g, text, Font, new Rectangle(Ui.S(14), 0, Width - Ui.S(44), Height),
             SelectedItem == null || !Enabled ? Ui.Faint : Ui.Ink, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);

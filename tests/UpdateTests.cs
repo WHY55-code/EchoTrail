@@ -2,16 +2,70 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 
 class UpdateTests {
     static void Check(bool ok, string name) {
         if (!ok) throw new Exception(name);
         Console.WriteLine("PASS " + name);
     }
+    static void TestChannels(string folder) {
+        string json=File.ReadAllText(Path.Combine(folder,"latest.json"));
+        string sums=File.ReadAllText(Path.Combine(folder,"SHA256SUMS.txt"));
+        int calls=0;
+        Func<string,Task<string>> read=url=>{
+            calls++;
+            if(url==Release.Manifest) return Task.FromResult(json);
+            if(url==Release.Checksums) return Task.FromResult(sums);
+            if(url==Release.Api) throw new IOException("403");
+            return Task.FromResult("release notes");
+        };
+        var current=Release.Current;
+        var primary=Release.Lookup(read,current).GetAwaiter().GetResult();
+        Check(primary.Target==current && primary.Source==Release.Manifest && calls==1,"manifest only");
+        var original=json;
+        foreach(string invalid in new[]{"{",original.Replace("github.com","example.com"),original.Replace("\"prerelease\":false","\"prerelease\":true"),original.Replace("\"draft\":false","\"draft\":true")}) {
+            json=invalid;
+            calls=0;
+            var fallback=Release.Lookup(read,current).GetAwaiter().GetResult();
+            Check(fallback.Source==Release.Checksums && calls==2 && fallback.Target==current,"invalid manifest fallback");
+        }
+        var next=Release.Lookup(read,new Version(2,4,0)).GetAwaiter().GetResult();
+        Check(next.body=="release notes" && next.assets.All(a=>a.sha256.Length==64),"upgrade from 2.4.0 with checksum metadata");
+        int attempts=0;
+        var retried=Release.Lookup(url=>{
+            if(url==Release.Checksums && ++attempts==2) return Task.FromResult(sums);
+            throw new TaskCanceledException();
+        },current).GetAwaiter().GetResult();
+        Check(retried.Source==Release.Checksums && attempts==2,"transient timeout retry");
+        sums="";
+        var api=Release.Lookup(url=>Task.FromResult(url==Release.Api ? original : ""),current).GetAwaiter().GetResult();
+        Check(api.Source==Release.Api,"API fallback");
+        foreach(string failure in new[]{"403","offline"}) {
+            try { Release.Lookup(url=>{throw new IOException(failure);},current).GetAwaiter().GetResult(); throw new Exception("unexpected success"); }
+            catch(IOException e){Check(e.Message==Release.Unavailable && !e.Message.Contains(failure),"friendly "+failure);}
+        }
+        var file=Path.GetFullPath("tests/check-cache.json");
+        Release.Remember(file,primary);
+        Check(!Release.Due(file,false) && Release.Due(file,true),"daily cache and manual refresh");
+        File.WriteAllText(file,File.ReadAllText(file).Replace(DateTime.Today.ToString("yyyy-MM-dd"),"2000-01-01"));
+        Check(Release.Due(file,false),"next day");
+        File.WriteAllText(file,"{");
+        Check(Release.Due(file,false),"corrupt cache");
+    }
     static void Main(string[] args) { try { Run(args); } catch(Exception e) { Console.Error.WriteLine(e.GetType().Name+" "+e.Message+" "+e.StackTrace); Environment.Exit(1); } }
     static void Run(string[] args) {
         if (args[0]=="--updated") {
             if (!File.Exists("fail")) EventWaitHandle.OpenExisting(args[1]).Set();
+            return;
+        }
+        if (args[0]=="--live") {
+            System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.Tls12;
+            var r=Release.Lookup(Release.ReadMetadata,new Version(2,3,26)).GetAwaiter().GetResult();
+            Console.WriteLine(r.Source+" "+r.tag_name);
+            Check(r.Target<Release.Current && r.body.Contains("升级方式"),"live notes and downgrade prevention");
+            string stage=Path.GetDirectoryName(r.Prepare(null).GetAwaiter().GetResult());
+            Check(File.ReadAllBytes(Path.Combine(stage,"package.zip")).SequenceEqual(File.ReadAllBytes("发布/v2.4.0/EchoTrail-2.4.0-update.zip")),"live signed update identical");
             return;
         }
         string zip=args[0];
@@ -20,10 +74,7 @@ class UpdateTests {
         bytes[0]^=1;
         try { Release.Verify(bytes,File.ReadAllBytes(zip+".sig")); throw new Exception("tampering"); }
         catch (InvalidDataException) { Console.WriteLine("PASS tampering rejected"); }
-        Check(Release.Parse("{\"tag_name\":\"v2.3.26\"}")==null &&
-              Release.Parse("{\"tag_name\":\"v"+Release.Current+"\"}")==null &&
-              Release.Parse("{\"tag_name\":\"v9.0.0\",\"prerelease\":true}")==null &&
-              Release.Parse("{\"tag_name\":\"v9.0.0\",\"body\":\"notes\"}").body=="notes","stable version filter");
+        TestChannels(Path.GetDirectoryName(zip));
         var settings=SettingsStore.Deserialize("{}");
         Check(!settings.DisableUpdateChecks,"legacy default");
         settings.DisableUpdateChecks=true;

@@ -48,12 +48,7 @@ public sealed partial class MainForm {
         daily.SetBounds(Ui.S(12),y,checkUpdate.Left-Ui.S(16),Ui.S(28));
     }
     internal void ScheduleUpdateCheck() {
-        if (cfg.DisableUpdateChecks) return;
-        try {
-            string file = Path.Combine(SettingsStore.Folder,"last-update-check.txt");
-            string today = DateTime.Today.ToString("yyyy-MM-dd");
-            scheduled = !File.Exists(file) || File.ReadAllText(file) != today;
-        } catch (Exception ex) { AppLog.Warn("读取更新日期失败",ex); scheduled = true; }
+        scheduled = !cfg.DisableUpdateChecks && Release.Due(Release.CachePath,false);
     }
     bool UpdateBusy {
         get { return closing || recording || testing || connecting || analyzingScreen || HasUnfinishedMinutes() || summaryBatchInFlight > 0; }
@@ -82,18 +77,17 @@ public sealed partial class MainForm {
         checkUpdate.Enabled = false;
         checkUpdate.Text = "检查中…";
         try {
-            try {
-                Directory.CreateDirectory(SettingsStore.Folder);
-                File.WriteAllText(Path.Combine(SettingsStore.Folder,"last-update-check.txt"),DateTime.Today.ToString("yyyy-MM-dd"));
-            } catch (Exception ex) { AppLog.Warn("记录更新日期失败",ex); }
             var result = await Release.Latest();
             if (IsDisposed || closing || (!manual && cfg.DisableUpdateChecks)) return;
-            available = result;
-            if (manual && result == null && !UpdateBusy)
-                MessageBox.Show(this,"当前已是最新正式版。","EchoTrail " + Release.Current);
+            available = result.Target > Release.Current ? result : null;
+            if (manual && available == null && !UpdateBusy) {
+                string info = result.Target == Release.Current ? "当前已是最新正式版。" :
+                    "当前版本 "+Release.Current+" 高于线上正式版 "+result.Target+"，无需更新。";
+                MessageBox.Show(this,info,"EchoTrail " + Release.Current);
+            }
         } catch (Exception ex) {
             AppLog.Warn("检查更新失败",ex);
-            if (manual && !IsDisposed && !UpdateBusy) MessageBox.Show(this,ex.Message,"检查更新失败");
+            if (manual && !IsDisposed && !UpdateBusy) MessageBox.Show(this,Release.Unavailable,"检查更新失败");
         } finally {
             checking = false;
             if (available == null) manual = false;
@@ -143,7 +137,10 @@ sealed class UpdateForm : Form {
                 DialogResult=DialogResult.OK;
             } catch (Exception ex) {
                 downloading=false;
-                MessageBox.Show(this,ex.Message,"更新失败，原版本未更改");
+                AppLog.Warn("准备更新失败",ex);
+                string reason = ex is System.Net.Http.HttpRequestException || ex is OperationCanceledException
+                    ? "暂时无法下载更新，请检查网络连接或稍后重试。" : ex.Message;
+                MessageBox.Show(this,reason,"更新失败，原版本未更改");
                 apply.Enabled=later.Enabled=true;
                 apply.Text="重试安装";
             }

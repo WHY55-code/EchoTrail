@@ -8,10 +8,9 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
-internal sealed class Release {
+internal sealed partial class Release {
     public string tag_name {get;set;}
     public string body {get;set;}
     public bool draft {get;set;}
@@ -20,6 +19,7 @@ internal sealed class Release {
     public class Asset {
         public string name {get;set;}
         public string browser_download_url {get;set;}
+        public string sha256 {get;set;}
         public long size {get;set;}
     }
     public static readonly Version Current = Version.Parse(typeof(Release).Assembly.GetName().Version.ToString(3));
@@ -31,38 +31,36 @@ internal sealed class Release {
         return c;
     }
 
-    internal static Release Parse(string json) {
-        var r = new JavaScriptSerializer().Deserialize<Release>(json);
-        Version v;
-        if (r == null || r.draft || r.prerelease) return null;
-        if (!Version.TryParse((r.tag_name ?? "").TrimStart('v'), out v) || v.Build < 0 || v.Revision >= 0)
-            throw new InvalidDataException("无法识别正式版版本号。");
-        return v > Current ? r : null;
-    }
-    public static async Task<Release> Latest() {
-        return Parse(await client.GetStringAsync("https://api.github.com/repos/" + Repo + "/releases/latest"));
-    }
     public Version Target { get { return Version.Parse(tag_name.TrimStart('v')); } }
     async Task<byte[]> Fetch(string suffix, int limit, IProgress<int> progress) {
         string name = "EchoTrail-" + Target + "-update.zip" + suffix;
         string url = "https://github.com/" + Repo + "/releases/download/" + tag_name + "/" + name;
         var a = (assets ?? new Asset[0]).FirstOrDefault(x => x.name == name && x.browser_download_url == url);
-        if (a == null || a.size <= 0 || a.size > limit)
+        if (a == null || (a.size <= 0 && String.IsNullOrEmpty(a.sha256)) || a.size > limit)
             throw new InvalidDataException("缺少有效的 " + name + "，请稍后重试或查看 GitHub 发布页。");
         using (var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5)))
         using (var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token)) {
             response.EnsureSuccessStatusCode();
+            long expected = a.size > 0 ? a.size : response.Content.Headers.ContentLength.GetValueOrDefault();
+            if (expected > limit) throw new InvalidDataException("下载文件过大。");
             using (var input = await response.Content.ReadAsStreamAsync())
             using (var output = new MemoryStream()) {
                 var buf = new byte[65536];
                 int n;
                 while ((n = await input.ReadAsync(buf,0,buf.Length,timeout.Token)) > 0) {
                     output.Write(buf,0,n);
-                    if (output.Length > a.size) throw new InvalidDataException("下载大小异常。");
-                    if (progress != null) progress.Report((int)(100 * output.Length / a.size));
+                    if (output.Length > limit || (expected > 0 && output.Length > expected)) throw new InvalidDataException("下载大小异常。");
+                    if (progress != null && expected > 0) progress.Report((int)(100 * output.Length / expected));
                 }
-                if (output.Length != a.size) throw new InvalidDataException("下载不完整。");
-                return output.ToArray();
+                if (output.Length == 0 || (expected > 0 && output.Length != expected)) throw new InvalidDataException("下载不完整。");
+                var data = output.ToArray();
+                if (!String.IsNullOrEmpty(a.sha256)) {
+                    using (var hash = SHA256.Create())
+                        if (!String.Equals(BitConverter.ToString(hash.ComputeHash(data)).Replace("-",""),a.sha256,StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidDataException("下载文件校验失败。");
+                }
+                if (progress != null) progress.Report(100);
+                return data;
             }
         }
     }
