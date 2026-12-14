@@ -36,6 +36,7 @@ public class AppSettings {
     public string Appearance = "";
     public string AudioSource = "tencent";
     public string Title = "";
+    public bool DisableUpdateChecks;
     public bool Mic = false;
     public bool KeepAudio = true;
     public string SaveDirectory = "";

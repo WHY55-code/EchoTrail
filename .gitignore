@@ -12,3 +12,8 @@ settings.json
 .env
 .env.*
 .vs/
+
+/.signing/
+/发布/
+/tests/*.exe
+/tests/*/

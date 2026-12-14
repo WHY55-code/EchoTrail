@@ -18,7 +18,7 @@ public sealed class Segment {
     public long QueuedAt;
 }
 
-public sealed class MainForm : Form {
+public sealed partial class MainForm : Form {
     const int SegmentSeconds = 12;
     const int MaxPendingAudioSeconds = 240;
     static readonly int[] SummaryIntervals = { 30, 60, 120, 300 };
@@ -338,6 +338,7 @@ public sealed class MainForm : Form {
         openFolder.Click += delegate { OpenSaveFolder(cfg.MeetingDirectory); };
         openRecordingFolder.Click += delegate { OpenSaveFolder(cfg.RecordingDirectory); };
 
+        BuildUpdateRow();
         settingsCard.Controls.AddRange(new Control[] {
             title, titleField, styleLabel, styleDropdown, intervalLabel, intervalDropdown, micToggle, keepAudioToggle, pinToggle,
             saveFolderLabel, saveFolderPath, changeFolder, openFolder,
@@ -595,7 +596,7 @@ public sealed class MainForm : Form {
         bool twoFieldRows = inner < Ui.S(500);
         int statusH = Ui.S(wrapToolbar ? 91 : 54);
         int optionsRowsHeight = twoFieldRows ? 129 : wrapSettings ? 81 : 56;
-        int optionsH = meetingOptionsOpen ? Ui.S(optionsRowsHeight + 70) : 0;
+        int optionsH = meetingOptionsOpen ? Ui.S(optionsRowsHeight + 105) : 0;
         int optionsTop = pad + statusH + gap;
         int contentTop = optionsTop + (meetingOptionsOpen ? optionsH + gap : 0);
         body.SuspendLayout();
@@ -674,6 +675,7 @@ public sealed class MainForm : Form {
         keepAudioToggle.SetBounds(micToggle.Right + toggleGap, toggleY, toggleWidth, Ui.S(26));
         pinToggle.SetBounds(keepAudioToggle.Right + toggleGap, toggleY, toggleWidth, Ui.S(26));
 
+        LayoutUpdateRow(folderRowY + Ui.S(66));
         LayoutFolderRow(saveFolderLabel, saveFolderPath, changeFolder, openFolder, folderRowY);
         LayoutFolderRow(recordingFolderLabel, recordingFolderPath, changeRecordingFolder, openRecordingFolder, folderRowY + Ui.S(33));
     }
@@ -772,6 +774,8 @@ public sealed class MainForm : Form {
         timerLabel.ForeColor = Ui.Ink;
         saveHint.ForeColor = bottomStats.ForeColor = Ui.Muted;
         var labels = (Control[])settingsCard.Tag;
+        daily.ForeColor = Ui.Body;
+        daily.BackColor = Ui.Card;
         labels[0].ForeColor = Ui.Ink;
         labels[1].ForeColor = intervalLabel.ForeColor = Ui.Muted;
         saveFolderLabel.ForeColor = recordingFolderLabel.ForeColor = Ui.Ink;
@@ -1654,6 +1658,7 @@ public sealed class MainForm : Form {
     // ---------- stats / timer ----------
 
     void OnTick() {
+        PollUpdate();
         if (!draining && !summaryBlocked && summaryQueue.Count > 0 && DateTime.UtcNow >= retryAfter)
             DrainSummaries();
         if (summaryBatchInFlight > 0 && (!recording || halt)) UpdateExportProgress();

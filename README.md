@@ -4,11 +4,15 @@ EchoTrail 是一款面向 Windows x64 的本地优先 AI 会议助手，适合�
 
 ## 开始使用
 
-1. 在 GitHub Releases 的 v2.3.25 附件中选择 Windows x64 便携包。完整解压，保持 `EchoTrail.exe` 和 `local-speech` 在同一目录。建议使用 Windows 11 x64。
+1. 在 GitHub Releases 的 v2.4.0 附件中选择 Windows x64 便携包。完整解压，保持 `EchoTrail.exe` 和 `local-speech` 在同一目录。建议使用 Windows 11 x64。
 2. 双击主程序，分别确认纪要目录和录音目录。默认保存在“文档”下的“会议纪要”和“会议录音”。
 3. 打开「配置 API」，填写自己的 OpenAI 兼容地址、密钥与模型，测试连接并保存。纪要生成依赖该服务。
 4. 在腾讯会议、飞书、钉钉或 Zoom 桌面客户端入会，选择对应音源。点击「声音测试」确认有波形。需要录入自己的声音时勾选「我的麦克风」。
 5. 点击「开始记录」。结束会议后等待转写与纪要补齐，再导出 Markdown。提前导出的文件会标记为草稿。
+
+## 软件更新
+
+「会议设置」提供手动检查及每日自动检查开关。更新会访问 GitHub Releases。2.3.25 及更早版本请使用完整包。2.3.26 用户请先退出并手动解压增量包覆盖主程序。详见 [升级说明](RELEASE_NOTES.md)。
 
 ## 记录与回看
 
@@ -38,7 +42,7 @@ Get-Content .\selftest.txt -Encoding UTF8
 
 ### 启用本地转写
 
-源码包单独分发。将同版便携包中的整个 `local-speech` 复制到 `dist\local-speech`，再运行一次 `.\build.ps1`，脚本会同步三个 Python 源文件。确认目录内有以下组件。
+源码包单独分发。将同版便携包中的整个 `local-speech` 复制到 `dist\local-speech`，再运行一次 `.\build.ps1`，脚本会同步转写脚本、语音检测模型与许可文件。确认目录内有以下组件。
 
 | 组件 | 用途 |
 | --- | --- |
@@ -58,4 +62,4 @@ Get-Content .\selftest.txt -Encoding UTF8
 
 `src/MainForm.cs` 管理主界面，`Audio.cs` 与 `Recording.cs` 负责音频采集和录制，`Speech.cs` 对接 Python 转写进程，`Api.cs` 调用模型服务。版本号在 `src/AssemblyInfo.cs` 中维护。
 
-提交问题时请附程序版本、Windows 版本、会议客户端和复现步骤。请先移除密钥、参会人信息、会议正文与录音。详见 [v2.3.25 首次发布说明](RELEASE_NOTES.md)。
+提交问题时请附程序版本、Windows 版本、会议客户端和复现步骤。请先移除密钥、参会人信息、会议正文与录音。详见 [v2.4.0 发布说明](RELEASE_NOTES.md)。

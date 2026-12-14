@@ -6,6 +6,7 @@ try {
     $refs = @(
         '/r:System.dll',
         '/r:System.Core.dll',
+        '/r:System.IO.Compression.dll',
         '/r:System.Drawing.dll',
         '/r:System.Windows.Forms.dll',
         '/r:System.Net.Http.dll',
@@ -22,7 +23,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Build failed with exit code $LASTEXITCODE" }
     $speech = Join-Path (Split-Path $out) 'local-speech'
     if (Test-Path -LiteralPath $speech -PathType Container) {
-        foreach ($script in @('transcribe_worker.py', 'speaker_labels.py', 'transcript_punctuation.py')) {
+        foreach ($script in @('transcribe_worker.py', 'speaker_labels.py', 'transcript_punctuation.py', 'speech_activity.py', 'silero_vad.onnx', 'silero_vad.LICENSE.txt')) {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot "src\$script") -Destination $speech
         }
     }

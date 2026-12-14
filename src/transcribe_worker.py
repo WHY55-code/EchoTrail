@@ -20,6 +20,7 @@ from pywhispercpp.model import Model
 
 DIRECTORY = Path(__file__).resolve().parent
 sys.path.append(str(DIRECTORY))
+from speech_activity import create_activity, prepare_audio, speech_only
 DEFAULT_ENTROPY_THRESHOLD = 2.4
 
 # Redirected pipes default to the ANSI code page on Windows; force UTF-8 so the
@@ -81,8 +82,11 @@ def recognize(model, samples, threshold):
     ]
 
 
-def transcribe_parts(model, samples, punctuator, restore, *, final=False):
+def transcribe_parts(model, samples, punctuator, restore, activity, *, final=False):
     duration = len(samples) / 16000
+    samples, regions, offset = prepare_audio(activity, samples)
+    if regions == []:
+        return [], []
     segments = recognize(model, samples, DEFAULT_ENTROPY_THRESHOLD)
     first, score = find_repetition(segments)
     if score:
@@ -101,6 +105,7 @@ def transcribe_parts(model, samples, punctuator, restore, *, final=False):
                 segments = candidate
         except Exception as error:
             print(f"Whisper repetition retry: {error}", file=sys.stderr, flush=True)
+    segments = speech_only(segments, regions, offset)
     parts = [segment.text.strip() for segment in segments]
     if punctuator is not None and parts:
         try:
@@ -113,6 +118,7 @@ def transcribe_parts(model, samples, punctuator, restore, *, final=False):
 
 def main():
     model = create_model()
+    activity = create_activity(DIRECTORY)
     punctuator = restore = None
     try:
         from transcript_punctuation import create_punctuator, restore_punctuation
@@ -121,7 +127,7 @@ def main():
     except Exception as error:
         print(f"Punctuation: {error}", file=sys.stderr, flush=True)
     if len(sys.argv) == 4 and sys.argv[1] == "--once":
-        _, parts = transcribe_parts(model, load(Path(sys.argv[2])), punctuator, restore, final=True)
+        _, parts = transcribe_parts(model, load(Path(sys.argv[2])), punctuator, restore, activity, final=True)
         Path(sys.argv[3]).write_text("\n".join(parts), encoding="utf-8")
         return
 
@@ -134,7 +140,7 @@ def main():
         try:
             data = json.loads(request) if request.startswith("{") else {"path": request}
             samples = load(Path(data["path"]))
-            segments, parts = transcribe_parts(model, samples, punctuator, restore)
+            segments, parts = transcribe_parts(model, samples, punctuator, restore, activity)
             text = "\n".join(parts)
             result = {"ok": True, "text": text}
             session = data.get("session")

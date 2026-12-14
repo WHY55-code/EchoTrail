@@ -14,6 +14,12 @@ using System.Windows.Forms;
 static class Program {
     [STAThread]
     static void Main(string[] args) {
+        if (args.Length == 3 && args[0] == "--apply-update") {
+            int pid;
+            Version target;
+            if (int.TryParse(args[1], out pid) && Version.TryParse(args[2], out target)) Release.Apply(pid,target);
+            return;
+        }
         ConfigureTls();
         string selftest = null, shot = null, render = null, layout = null, wav = null, wavOut = null, speechDir = null, settingsShot = null;
         string apiBase = null, apiKey = null, apiModel = null, apiOut = null;
@@ -121,6 +127,12 @@ static class Program {
                 timer.Start();
             };
         }
+        if (args.Length == 2 && args[0] == "--updated" && args[1].StartsWith("EchoTrail-"))
+            form.Shown += delegate {
+                EventWaitHandle ready;
+                if (EventWaitHandle.TryOpenExisting(args[1],out ready)) using (ready) ready.Set();
+            };
+        if (args.Length == 0) form.Shown += delegate { form.ScheduleUpdateCheck(); };
         Application.Run(form);
     }
 
