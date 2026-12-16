@@ -898,6 +898,8 @@ public sealed partial class MainForm : Form {
             var answer = MessageBox.Show(this, "开始新会议会清空当前窗口的内容。继续？", "开始新会议", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
             if (answer != DialogResult.Yes) { UpdateIdleStatus(); UpdateControls(); return; }
         }
+        autoTitle = terminology = "";
+        reviewQueued = false;
         notes = "";
         screenNotes.Clear();
         meetingModel = "";
@@ -1146,14 +1148,16 @@ public sealed partial class MainForm : Form {
                 if (segment.Meeting != null) {
                     var audio = segment.Meeting;
                     var session = speakerSession;
-                    segment.Remote = await Task.Run(delegate { return Speech.TranscribeDetailed(audio, session); });
+                    segment.Remote = await Task.Run(delegate { return Speech.TranscribeDetailed(audio, session,
+                        "meeting", segment.From.TotalSeconds, segment.To.TotalSeconds); });
                     ReportSpeakerWarning(segment.Remote.SpeakerWarning);
                     segment.Meeting = null;
                 }
                 if (segment.Mic != null) {
                     var audio = segment.Mic;
                     var session = speakerSession;
-                    segment.Local = await Task.Run(delegate { return Speech.TranscribeDetailed(audio, session); });
+                    segment.Local = await Task.Run(delegate { return Speech.TranscribeDetailed(audio, session,
+                        "mic", segment.From.TotalSeconds, segment.To.TotalSeconds); });
                     ReportSpeakerWarning(segment.Local.SpeakerWarning);
                     segment.Mic = null;
                 }
@@ -1178,7 +1182,8 @@ public sealed partial class MainForm : Form {
                 pending.Dequeue();
                 segCount++;
                 if (lines.Count > 0) {
-                    summaryQueue.Enqueue(AppendTranscript(segment, lines));
+                    var added = AppendTranscript(segment, lines);
+                    if (added.Length > 0) summaryQueue.Enqueue(added);
                     double displaySeconds = processing.Elapsed.TotalSeconds - speechSeconds;
                     UpdateExportProgress();
                     lastDuration = clock.Elapsed;
@@ -1200,6 +1205,7 @@ public sealed partial class MainForm : Form {
             AppLog.Warn("本机转写失败", ex);
         } finally {
             transcribing = false;
+            if (!recording && !closing) { QueueReview(); DrainSummaries(); }
             SetMeetingStatus();
             UpdateControls();
             CloseWhenReady();
@@ -1223,23 +1229,33 @@ public sealed partial class MainForm : Form {
                 int characterLimit = retrying ? 2600 : catchUp ? 7000 : 4600;
                 var batch = new StringBuilder();
                 int count = 0;
+                bool review = summaryQueue.Peek().StartsWith("\0", StringComparison.Ordinal);
                 foreach (var segment in summaryQueue) {
+                    if (segment.StartsWith("\0", StringComparison.Ordinal)) {
+                        if (count==0) { batch.Append(ReviewText(segment)); count=1; }
+                        break;
+                    }
                     if (count == segmentLimit || (count > 0 && batch.Length + segment.Length > characterLimit)) break;
                     batch.Append(segment);
                     count++;
                 }
                 string fresh = batch.ToString();
+                if (string.IsNullOrWhiteSpace(fresh)) {
+                    summaryQueue.Dequeue();
+                    remaining--;
+                    continue;
+                }
                 string evidence = recentSpeakerContext + fresh;
                 var eligible = new HashSet<string>(seenSpeakers);
                 summaryBatchInFlight = count;
                 summaryRequestClock.Restart();
                 UpdateExportProgress();
                 var updated = await api.SummarizeAsync(notes, fresh, cfg.Style, cfg.Title,
-                    speakerNames.Confirmed(), recentSpeakerContext);
+                    speakerNames.Confirmed(), review ? "" : recentSpeakerContext, terminology, autoTitle, review, clock.Elapsed);
                 if (IsDisposed) return;
                 AppLog.Info("纪要已更新 · " + count + " 段 · API 用时 " + summaryRequestClock.Elapsed.TotalSeconds.ToString("0.0") + " 秒");
                 summaryBatchInFlight = 0;
-                notes = ApplySpeakerSuggestions(LocalSpeech.ToSimplifiedChinese(updated), evidence, eligible);
+                notes = ReadMinutes(ApplySpeakerSuggestions(LocalSpeech.ToSimplifiedChinese(updated), evidence, eligible), fresh);
                 recentSpeakerContext = RecentContext(evidence);
                 meetingModel = api.Model;
                 for (int i = 0; i < count; i++) summaryQueue.Dequeue();
@@ -1285,6 +1301,7 @@ public sealed partial class MainForm : Form {
             }
         } else {
             clock.Stop();
+            QueueReview();
             lastDuration = clock.Elapsed;
             if (dirty || summaryQueue.Count > 0 || recordingPath.Length > 0) AutoSave();
             SetMeetingStatus();
@@ -1394,7 +1411,8 @@ public sealed partial class MainForm : Form {
                     : (TimeSpan?)null
             };
             var previous = transcriptLines.Count > 0 ? transcriptLines[transcriptLines.Count - 1] : null;
-            if (previous != null && previous.CanContinue(entry.Source, start)) {
+            if (previous != null && previous.Text != MinutesQuality.Failed && text != MinutesQuality.Failed
+                    && previous.CanContinue(entry.Source, start)) {
                 string continuation = TranscriptLine.Continuation(previous.Text, text);
                 previous.Text += continuation;
                 previous.End = entry.End;
@@ -1405,7 +1423,8 @@ public sealed partial class MainForm : Form {
                 if (entry.SpeakerId != null) seenSpeakers.Add(entry.SpeakerId);
                 RenderTranscriptLine(entry);
             }
-            fresh.Append("[").Append(entry.Stamp).Append(" ").Append(entry.Source).Append("] ").AppendLine(text);
+            if (MinutesQuality.Usable(text))
+                fresh.Append("[").Append(entry.Stamp).Append(" ").Append(entry.Source).Append("] ").AppendLine(text);
         }
         if (nearBottom) {
             transcriptBox.SelectionStart = transcriptBox.TextLength;
@@ -1750,7 +1769,7 @@ public sealed partial class MainForm : Form {
                 else if (summaryError.Length > 0 && !draining)
                     text = "纪要补齐暂缓" + count + "\n等待自动重试，也可点击「重试待处理」";
                 else
-                    text = "正在补齐纪要" + count + (summaryBatchInFlight > 0
+                    text = (summaryQueue.Peek().StartsWith("\0", StringComparison.Ordinal) ? "正在复核全文并精简纪要" : "正在补齐纪要") + count + (summaryBatchInFlight > 0
                         ? "\n等待 API 返回 · 已等 " + FormatDuration(summaryRequestClock.Elapsed)
                         : "\n完成后即可导出完整版本");
             } else if (!unfinished && notes.Length > 0)
@@ -1775,7 +1794,10 @@ public sealed partial class MainForm : Form {
     // ---------- output ----------
 
     string DisplayedNotes() {
-        return screenNotes.Count == 0 ? speakerNames.FormatSummary(notes) : speakerNames.FormatSummary(notes) + "\n\n## 截屏分析\n\n" + string.Join("\n\n", screenNotes);
+        return (MeetingTitle.Length>0 && notes.Length>0 ? "# "+MeetingTitle+"\n" : "") + NotesBody();
+    }
+    string NotesBody() {
+        return speakerNames.FormatSummary(notes) + (screenNotes.Count==0 ? "" : "\n\n## 截屏分析\n\n" + string.Join("\n\n",screenNotes));
     }
 
     async Task AnalyzeScreen(bool instant) {
@@ -1892,7 +1914,7 @@ public sealed partial class MainForm : Form {
 
     string BuildMarkdownFor(string path, bool partialExport = false) {
         var builder = new StringBuilder();
-        string title = string.IsNullOrWhiteSpace(cfg.Title) ? "会议纪要" : LocalSpeech.ToSimplifiedChinese(cfg.Title.Trim());
+        string title = MeetingTitle.Length==0 ? "会议纪要" : LocalSpeech.ToSimplifiedChinese(MeetingTitle);
         builder.AppendLine("# " + title);
         builder.AppendLine();
         builder.AppendLine("> 记录时间：" + startedAt.ToString("yyyy-MM-dd HH:mm") + "｜时长 " + FormatDuration(lastDuration));
@@ -1908,8 +1930,8 @@ public sealed partial class MainForm : Form {
         builder.AppendLine("## 纪要");
         builder.AppendLine();
         if (partialExport) builder.AppendLine("> 导出时记录或整理仍未完成，此文件为草稿。");
-        if (summaryQueue.Count > 0) builder.AppendLine("> 还有 " + summaryQueue.Count + " 段逐字稿未纳入纪要。");
-        builder.AppendLine(SourceTime.Replace(DisplayedNotes(), delegate(Match match) {
+        if (summaryQueue.Count > 0) builder.AppendLine("> 还有 " + summaryQueue.Count + " 段整理或复核任务未完成。");
+        builder.AppendLine(SourceTime.Replace(NotesBody(), delegate(Match match) {
             var stamp = match.Groups["stamp"].Value;
             return transcriptOffsets.ContainsKey(stamp) ? "[" + stamp + "](#t-" + stamp.Replace(':', '-') + ")" : match.Value;
         }));
@@ -1969,7 +1991,7 @@ public sealed partial class MainForm : Form {
     void Export() {
         if (HasUnfinishedMinutes()) {
             string detail = summaryQueue.Count > 0
-                ? "还有 " + summaryQueue.Count + " 段逐字稿未纳入纪要。\n"
+                ? "还有 " + summaryQueue.Count + " 段整理或复核任务未完成。\n"
                 : "";
             if (MessageBox.Show(this, "纪要还未完成。\n\n" + detail + "现在导出的是草稿。要继续导出吗？",
                     "确认导出未完成的纪要", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
@@ -1977,7 +1999,7 @@ public sealed partial class MainForm : Form {
         }
         using (var dialog = new SaveFileDialog {
             Filter = "Markdown (*.md)|*.md|文本文件 (*.txt)|*.txt",
-            FileName = SafeName(string.IsNullOrWhiteSpace(cfg.Title) ? "EchoTrail" : cfg.Title.Trim()) + "-" + DateTime.Now.ToString("yyyyMMdd-HHmm") + ".md",
+            FileName = SafeName(MeetingTitle.Length==0 ? "EchoTrail" : MeetingTitle) + "-" + DateTime.Now.ToString("yyyyMMdd-HHmm") + ".md",
             RestoreDirectory = true,
             InitialDirectory = Directory.Exists(cfg.MeetingDirectory) ? cfg.MeetingDirectory : SettingsStore.DraftFolder,
             Title = "另存为会议纪要"
@@ -2072,7 +2094,7 @@ public sealed partial class MainForm : Form {
                 var answer = MessageBox.Show(this, "还有 " + pending.Count + " 个片段没有整理，退出会丢失。继续退出？", "退出 EchoTrail", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
                 if (answer != DialogResult.Yes) { e.Cancel = true; return; }
             } else if (summaryQueue.Count > 0) {
-                var answer = MessageBox.Show(this, "还有 " + summaryQueue.Count + " 段逐字稿未纳入纪要。退出会停止补齐。现在退出吗？",
+                var answer = MessageBox.Show(this, "还有 " + summaryQueue.Count + " 段整理或复核任务未完成。退出会停止补齐。现在退出吗？",
                     "退出 EchoTrail", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
                 if (answer != DialogResult.Yes) { e.Cancel = true; return; }
             }

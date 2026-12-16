@@ -48,9 +48,10 @@ public sealed class LocalSpeech : IDisposable {
         dir = directory;
         if (!File.Exists(Path.Combine(dir, "python.exe")))
             throw new IOException("缺少本地转写组件：找不到 python.exe（应位于程序旁边的 local-speech 文件夹）");
-        if (!File.Exists(Path.Combine(dir, "ggml-small-q5_1.bin"))
+        if (!(File.Exists(Path.Combine(dir, "sensevoice", "model.int8.onnx")) && File.Exists(Path.Combine(dir, "sensevoice", "tokens.txt")))
+            && !File.Exists(Path.Combine(dir, "ggml-small-q5_1.bin"))
             && !File.Exists(Path.Combine(dir, "ggml-large-v3-turbo-q5_0.bin")))
-            throw new IOException("缺少 Whisper 语音模型（应位于 local-speech 文件夹）");
+            throw new IOException("缺少 SenseVoice 或 Whisper 语音模型（应位于 local-speech 文件夹）");
         if (!File.Exists(Path.Combine(dir, "transcribe_worker.py")))
             throw new IOException("缺少转写脚本 transcribe_worker.py（应位于 local-speech 文件夹）");
     }
@@ -60,6 +61,10 @@ public sealed class LocalSpeech : IDisposable {
     }
 
     public SpeechResult TranscribeDetailed(byte[] pcm, string speakerSession) {
+        return TranscribeDetailed(pcm, speakerSession, null, -1, -1);
+    }
+
+    public SpeechResult TranscribeDetailed(byte[] pcm, string speakerSession, string track, double start, double end) {
         if (pcm == null || pcm.Length < 8820) return new SpeechResult();
         lock (gate) {
             if (disposed) throw new ObjectDisposedException("LocalSpeech");
@@ -74,7 +79,7 @@ public sealed class LocalSpeech : IDisposable {
                 Exception first = null;
                 for (int attempt = 0; attempt < 2; attempt++) {
                     try {
-                        return AskWorker(wave, speakerSession);
+                        return AskWorker(wave, speakerSession, track, start, end);
                     } catch (Exception ex) {
                         first = ex;
                         StopWorker();
@@ -93,9 +98,9 @@ public sealed class LocalSpeech : IDisposable {
         }
     }
 
-    SpeechResult AskWorker(string wave, string speakerSession) {
+    SpeechResult AskWorker(string wave, string speakerSession, string track, double start, double end) {
         EnsureWorker();
-        input.WriteLine(speakerSession == null ? wave : json.Serialize(new { path = wave, session = speakerSession }));
+        input.WriteLine(speakerSession == null ? wave : json.Serialize(new { path = wave, session = speakerSession, track, start, end }));
         input.Flush();
         var line = ReadLine(output, 180000);
         if (string.IsNullOrEmpty(line)) {

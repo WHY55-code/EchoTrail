@@ -67,11 +67,27 @@ public sealed class MinutesApi : IDisposable {
     }
 
     public async Task<string> SummarizeAsync(string previous, string transcript, int style, string title,
-            Dictionary<string, string> confirmedSpeakers, string recentContext) {
+            Dictionary<string, string> confirmedSpeakers, string recentContext, string terms = "", string autoTitle = "", bool review = false, TimeSpan duration = default(TimeSpan)) {
+        var result = await GenerateMinutes(previous, transcript, style, title, confirmedSpeakers, recentContext,
+            terms, autoTitle, review, duration, false).ConfigureAwait(false);
+        if (!MinutesQuality.HasNoise(result)) return result;
+        try {
+            return await GenerateMinutes(previous, transcript, style, title, confirmedSpeakers, recentContext,
+                terms, autoTitle, review, duration, true).ConfigureAwait(false);
+        } catch (Exception ex) {
+            AppLog.Warn("纪要精简重试失败，使用本地过滤", ex);
+            return result;
+        }
+    }
+
+    async Task<string> GenerateMinutes(string previous, string transcript, int style, string title,
+            Dictionary<string, string> confirmedSpeakers, string recentContext, string terms, string autoTitle,
+            bool review, TimeSpan duration, bool retry) {
         if (string.IsNullOrWhiteSpace(transcript)) return previous ?? "";
         var payload = json.Serialize(new {
             meeting_title = string.IsNullOrWhiteSpace(title) ? null : title.Trim(),
             style = StyleName(style),
+            domain_terms = terms, previous_title = autoTitle, final_review = review,
             previous_minutes = previous ?? "",
             new_transcript = transcript,
             confirmed_speakers = confirmedSpeakers,
@@ -82,7 +98,8 @@ public sealed class MinutesApi : IDisposable {
             temperature = 0.2,
             stream = false,
             messages = new object[] {
-                new { role = "system", content = SystemPrompt(style) + (confirmedSpeakers == null ? "" : SpeakerRules) },
+                new { role = "system", content = SystemPrompt(style, duration) + (confirmedSpeakers == null ? "" : SpeakerRules)
+                    + (retry ? "\n再次核查每条内容。删除关于听写质量、词义不明的整条转述，只保留可核实信息。若本批无有效信息，沿用上版或只输出 [NO_CONTENT]。" : "") },
                 new { role = "user", content = payload }
             }
         });
@@ -265,7 +282,19 @@ public sealed class MinutesApi : IDisposable {
         + "中间每行用 发言人 1|老师|00:00:20 格式，最后一栏必须是逐字稿中出现该名字或角色的原始行时间戳。"
         + "没有建议省略这个区块。recent_speaker_context 只用于识别相邻对话，不当作新增逐字稿。";
 
-    static string SystemPrompt(int style) {
+    internal static string LengthGuidance(int style, TimeSpan duration) {
+        if (style == 2) return "极简模式直接用摘要要点即可。";
+        if (style == 1) return "全局摘要保持简短，优先列出行动项。";
+        double minutes = duration.TotalMinutes;
+        string range = minutes <= 10 ? "100至200" : minutes <= 30 ? "200至400" :
+            minutes <= 60 ? "400至700" : minutes <= 120 ? "700至1200" : "1200至1800";
+        return "按目前整场会议的累计时长，标准纪要含摘要共建议" + range +
+            "字，指整份纪要而非本批新增篇幅。全局摘要约100至200字，概括核心问题、结论和下一步。" +
+            "短会可仅写摘要并附必要待办。按有效议题和信息密度调整，信息少可更短，不凑字，不重复摘要。" +
+            "重要结论、关键数据和明确待办不得因篇幅遗漏，必要时可以超出建议范围。不要显示字数、档位或篇幅规则。";
+    }
+
+    static string SystemPrompt(int style, TimeSpan duration) {
         var common =
             "你是一名专业的中文会议记录员，负责根据带时间戳的会议逐字稿维护一份持续更新的会议纪要。\n" +
             "规则：\n" +
@@ -276,7 +305,8 @@ public sealed class MinutesApi : IDisposable {
             "5. 使用简体中文和 Markdown，不要写开场白、不要解释、不要复述规则。\n" +
             "6. 每条关键结论、决定、待办后附（HH:mm:ss），必须逐字复制对应新增逐字稿行首的时间戳，或保留上一版同一结论已有的时间戳。禁止自行推算时间。\n" +
             "7. 没有内容的栏目直接省略，不要把栏目写成“无”。\n" +
-            "8. 按主题简明合并新旧内容，省略逐句复述。每个要点通常留一个来源时间戳，必要时留两个。待确认只保留会影响决定或行动的疑问。\n";
+            "8. 按主题合并，每个要点通常留一个来源时间戳，必要时留两个。待确认仅写会上明确提出且尚未解决、影响行动或决策的问题。\n" +
+            "9. 跳过听写错误、循环、无意义短语及无法可靠理解的内容，清除旧纪要中的此类条目。禁止摘录错词追问含义、要求用户回听或补充、用“具体所指不明确”等占位。有效结论单独成行。无新增信息沿用有效旧稿，整场无可核实信息时仅输出 [NO_CONTENT]。\n";
         var styleRules = "";
         switch (style) {
             case 1:
@@ -296,7 +326,16 @@ public sealed class MinutesApi : IDisposable {
                     "讨论要点按主题归纳并保留关键分歧。";
                 break;
         }
-        return common + styleRules;
+        return common + styleRules +
+            "\n首行必须是 # 会议主题（正文前单独一行，使用手动标题或自动提炼10至25字标题，有效则沿用previous_title）。" +
+            LengthGuidance(style, duration) +
+            "合并问答和重复观点，过滤寒暄、设备调试和无意义片段。" +
+            "不逐人复述，不推测动机；保留关键数值和适用条件、明确待办及负责人，已解答的问题不再列为待确认。行动项优先模式同样简短。" +
+            "final_review为真时按顺序复核已总结的历史逐字稿分片，保留其他片段已确认的结论，按议题重写整场精简纪要，避免将早期观点覆盖后续决定。" +
+            "根据整场议题、domain_terms和上下文自动识别领域，纠正有充分依据的同音术语，纪要使用纠正后术语。禁止改人名、数字、否定、立场或润色逐字稿。" +
+            "正文后、人物建议区块前，另起一行写[TERMS]，下一行写 词表|领域及本场累计关键术语（不超过30词，用顿号分隔）。" +
+            "再逐行输出新增逐字稿需要纠正的术语，格式 HH:mm:ss|错误短词|正确短词，时间戳和错词必须原样存在于该行，限2至20个汉字或英文字母。" +
+            "仅替换该处，歧义则跳过。无纠错只写词表。最后独立一行写[/TERMS]。不要代码围栏。";
     }
 
     public void Dispose() { http.Dispose(); }

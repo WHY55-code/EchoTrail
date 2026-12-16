@@ -53,7 +53,7 @@ class UpdateTests {
         File.WriteAllText(file,"{");
         Check(Release.Due(file,false),"corrupt cache");
     }
-    static void Main(string[] args) { try { Run(args); } catch(Exception e) { Console.Error.WriteLine(e.GetType().Name+" "+e.Message+" "+e.StackTrace); Environment.Exit(1); } }
+    [STAThread] static void Main(string[] args) { try { if(args[0]=="--review") MainForm.TestReview(); else Run(args); } catch(Exception e) { Console.Error.WriteLine(e.GetType().Name+" "+e.Message+" "+e.StackTrace); Environment.Exit(1); } }
     static void Run(string[] args) {
         if (args[0]=="--updated") {
             if (!File.Exists("fail")) EventWaitHandle.OpenExisting(args[1]).Set();
@@ -97,3 +97,32 @@ class UpdateTests {
         Check(File.ReadAllText(backup)=="original","restart handshake");
     }
 }
+
+public sealed partial class MainForm {
+    internal static void TestReview() {
+        int[] edges = {10,30,60,120};
+        string[] ranges = {"100至200","200至400","400至700","700至1200","1200至1800"};
+        for (int i=0;i<edges.Length;i++) {
+            var t=TimeSpan.FromMinutes(edges[i]);
+            if (!MinutesApi.LengthGuidance(0,t).Contains(ranges[i]) ||
+                !MinutesApi.LengthGuidance(0,t+TimeSpan.FromSeconds(1)).Contains(ranges[i+1]))
+                throw new Exception("duration boundary "+edges[i]);
+        }
+        Console.WriteLine("PASS duration boundaries");
+
+        using (var f=new MainForm(new AppSettings(),false)) {
+            var line=new TranscriptLine{Stamp="00:00:10",Source="会议",Text="可能郭宁和，误差4.8%"};
+            f.transcriptLines.Add(line);
+            f.RefreshTranscriptNames();
+            f.notes=f.ReadMinutes("# 模型评审\n摘要：过拟合风险（00:00:10）\n[TERMS]\n词表|机器学习、过拟合\n00:00:10|郭宁和|过拟合\n00:00:10|4.8|9.8\n[/TERMS]","[00:00:10 会议] "+line.Text);
+            string md=f.BuildMarkdownFor(null);
+            if(!md.StartsWith("# 模型评审") || md.Contains("郭宁和") || !md.Contains("可能过拟合，误差4.8%") || !md.Contains("#t-00-00-10") || md.Contains("TERMS") || !f.terminology.Contains("过拟合")) throw new Exception(md);
+            f.cfg.Title="手动标题";
+            if(!f.BuildMarkdownFor(null).StartsWith("# 手动标题") || ValidTerm("没有风险","存在风险")) throw new Exception("title or negation");
+            f.QueueReview();f.QueueReview();
+            if(f.summaryQueue.Count!=1 || !f.ReviewText(f.summaryQueue.Peek()).Contains("过拟合")) throw new Exception("review queue");
+            Console.WriteLine("PASS review and export");
+        }
+    }
+}
+

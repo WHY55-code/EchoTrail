@@ -23,7 +23,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Build failed with exit code $LASTEXITCODE" }
     $speech = Join-Path (Split-Path $out) 'local-speech'
     if (Test-Path -LiteralPath $speech -PathType Container) {
-        foreach ($script in @('transcribe_worker.py', 'speaker_labels.py', 'transcript_punctuation.py', 'speech_activity.py', 'silero_vad.onnx', 'silero_vad.LICENSE.txt')) {
+        foreach ($script in @('transcribe_worker.py', 'recognition_guard.py', 'speaker_labels.py', 'transcript_punctuation.py', 'speech_activity.py', 'silero_vad.onnx', 'silero_vad.LICENSE.txt')) {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot "src\$script") -Destination $speech
         }
     }
