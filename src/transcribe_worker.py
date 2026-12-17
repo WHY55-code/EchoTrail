@@ -10,6 +10,7 @@ Protocol:
 """
 
 import json
+import re
 import sys
 import wave
 from itertools import groupby
@@ -39,6 +40,46 @@ def load(seconds):
     return samples.astype(np.float32) / 32768.0
 
 
+def join_short_regions(regions):
+    # VAD includes 200 ms of padding on each side. Only bridge nearby fragments.
+    spans = []
+    for start, end in regions:
+        if spans:
+            left, right = spans[-1]
+            if (start - right <= 1920 and min(right - left, end - start) <= 22400
+                    and end - left <= 112000):
+                spans[-1] = (left, max(right, end))
+                continue
+        spans.append((start, end))
+    return spans
+
+
+def restore_english(segments, whole):
+    # Use two matching anchors to locate a short misheard term in a single segment.
+    compact = "".join(c for c in whole if c.isalnum())
+    original = "".join(s.text for s in segments)
+    positions = [i for i, c in enumerate(original) if c.isalnum()]
+    text = "".join(original[i] for i in positions)
+    for token in re.finditer(r"[A-Za-z]{3,24}", compact):
+        left, right = compact[max(0, token.start()-4):token.start()], compact[token.end():token.end()+4]
+        if len(left) < 3 or len(right) < 3 or text.count(left) != 1 or text.count(right) != 1:
+            continue
+        a, b = text.index(left) + len(left), text.index(right)
+        if not 2 <= b - a <= 6 or not re.fullmatch(r"[\u4e00-\u9fff]+", text[a:b]):
+            continue
+        if re.search("不|没|无|否|零|一|二|三|四|五|六|七|八|九|十", text[a:b]):
+            continue
+        start, end = positions[a], positions[b-1] + 1
+        if original[start:end] != text[a:b]:
+            continue
+        for segment in segments:
+            if 0 <= start and end <= len(segment.text):
+                segment.text = segment.text[:start] + token.group() + segment.text[end:]
+                return
+            start -= len(segment.text)
+            end -= len(segment.text)
+
+
 class SenseVoice:
     def __init__(self, folder):
         from speaker_labels import load_runtime
@@ -48,7 +89,6 @@ class SenseVoice:
             language="zh", use_itn=True, num_threads=4)
 
     def decode(self, samples, regions, offset):
-        import re
         from types import SimpleNamespace
         spans = []
         for a,b in regions or [(0,len(samples))]:
@@ -124,7 +164,17 @@ def transcribe_parts(model, samples, punctuator, restore, activity, *, final=Fal
     if regions == []:
         return [], []
     if isinstance(model, SenseVoice):
-        return model.decode(samples, regions, offset)
+        spans = join_short_regions(regions) if regions else regions
+        segments, parts = model.decode(samples, spans, offset)
+        if (len(segments) > 1 and duration >= 8 and re.search(r"[A-Za-z]{2,}", "".join(parts))
+                and not find_repetition(segments)[1]):
+            try:
+                _, whole = model.decode(samples, None, 0)
+                restore_english(segments, "".join(whole))
+                parts = [segment.text for segment in segments]
+            except Exception as error:
+                print(f"Term review: {error}", file=sys.stderr, flush=True)
+        return segments, parts
     segments = recognize(model, samples, DEFAULT_ENTROPY_THRESHOLD)
     first, score = find_repetition(segments)
     if score:
