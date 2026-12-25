@@ -471,6 +471,7 @@ public sealed partial class MainForm : Form {
         transcriptEmpty.Dock = DockStyle.Fill;
         transcriptHost.Controls.Add(transcriptEmpty);
         transcriptEmpty.BringToFront();
+        SetupPreview();
 
         saveHint.Font = Ui.F(8.4f);
         saveHint.ForeColor = Ui.Faint;
@@ -771,6 +772,7 @@ public sealed partial class MainForm : Form {
         BackColor = body.BackColor = Ui.Page;
         ApplyCardColors();
         if (soundTestWindow != null) soundTestWindow.ApplyAppearance();
+        previewToggle.BackColor = Ui.Card;
         timerLabel.ForeColor = Ui.Ink;
         saveHint.ForeColor = bottomStats.ForeColor = Ui.Muted;
         var labels = (Control[])settingsCard.Tag;
@@ -956,6 +958,7 @@ public sealed partial class MainForm : Form {
         statusBlock.Set("正在记录", "", Ui.Red, true);
         UpdateStats();
         UpdateControls();
+        BeginPreview();
         var captureTask = Task.Run(delegate { CaptureAudio(pid, source.Name, false, audio); });
     }
 
@@ -1062,6 +1065,7 @@ public sealed partial class MainForm : Form {
                             var mine = local.Read();
                             if (!preview) WriteTrack(micStream, mine, captureClock.Elapsed - from, audio != null);
                         }
+                        if (!preview) FeedPreview(meetingStream, micStream, from.Ticks);
                         if (captureClock.Elapsed - from >= TimeSpan.FromSeconds(SegmentSeconds)) {
                             var end = captureClock.Elapsed;
                             PostSegment(preview, meetingStream, micStream, from, end, ref audio);
@@ -1124,7 +1128,10 @@ public sealed partial class MainForm : Form {
             Meeting = Peak(meetingBytes) > 24 ? meetingBytes : null,
             Mic = Peak(micBytes) > 24 ? micBytes : null
         };
-        if (segment.Meeting == null && segment.Mic == null) return;
+        if (segment.Meeting == null && segment.Mic == null) {
+            if (showPreview) OnUi(delegate { ClearPreview(from.Ticks); });
+            return;
+        }
         segment.QueuedAt = Stopwatch.GetTimestamp();
         OnUi(delegate {
             pending.Enqueue(segment);
@@ -1180,9 +1187,9 @@ public sealed partial class MainForm : Form {
                 lines.Sort((left, right) => left.Seconds.CompareTo(right.Seconds));
                 double speechSeconds = processing.Elapsed.TotalSeconds;
                 pending.Dequeue();
+                var added = CommitSegment(segment, lines);
                 segCount++;
                 if (lines.Count > 0) {
-                    var added = AppendTranscript(segment, lines);
                     if (added.Length > 0) summaryQueue.Enqueue(added);
                     double displaySeconds = processing.Elapsed.TotalSeconds - speechSeconds;
                     UpdateExportProgress();
@@ -1288,6 +1295,7 @@ public sealed partial class MainForm : Form {
 
     void CaptureEnded() {
         bool wasTesting = testing;
+        if (!wasTesting) EndPreview();
         paused = false;
         recording = false;
         testing = false;
@@ -1476,6 +1484,7 @@ public sealed partial class MainForm : Form {
             transcriptOffsets.Clear();
             transcriptStamps.Clear();
             foreach (var line in transcriptLines) RenderTranscriptLine(line);
+            RenderDrafts();
             if (followEnd) {
                 transcriptBox.Select(transcriptBox.TextLength, 0);
                 transcriptBox.ScrollToCaret();
@@ -1697,7 +1706,7 @@ public sealed partial class MainForm : Form {
     }
 
     void UpdateStats() {
-        string text = segCount + " 段 · " + transcriptBox.TextLength.ToString("N0") + " 字";
+        string text = segCount + " 段 · " + (draftStart < 0 ? transcriptBox.TextLength : draftStart).ToString("N0") + " 字";
         bottomStats.Text = text;
     }
 
@@ -1740,11 +1749,12 @@ public sealed partial class MainForm : Form {
         startButton.Text = segCount > 0 && !recording ? "开始新会议" : "开始记录";
         sourceSelector.Enabled = !busyNow;
         titleField.Enabled = !recording;
+        previewToggle.Enabled = !recording && !connecting && !transcribing && !draining;
         keepAudioToggle.Enabled = !recording && !connecting;
         playbackButton.Enabled = !recording && !connecting && !testing;
         styleDropdown.Enabled = !recording;
         intervalDropdown.Enabled = !busyNow;
-        copyButton.Enabled = summaryBox.TextLength + transcriptBox.TextLength > 0;
+        copyButton.Enabled = summaryBox.TextLength > 0 || transcriptLines.Count > 0;
         exportButton.Enabled = copyButton.Enabled;
         UpdateExportProgress();
     }
@@ -1882,7 +1892,7 @@ public sealed partial class MainForm : Form {
 
     string TextToCopy() {
         string summary = summaryBox.Text;
-        string transcript = transcriptBox.Text;
+        string transcript = FinalText;
         if (currentLayout != WindowLayout.SideBySide) return tabs.SelectedIndex == 0 ? summary : transcript;
         if (string.IsNullOrWhiteSpace(summary)) return transcript;
         if (string.IsNullOrWhiteSpace(transcript)) return summary;
@@ -1938,7 +1948,7 @@ public sealed partial class MainForm : Form {
         builder.AppendLine();
         builder.AppendLine("## 逐字稿");
         builder.AppendLine();
-        var text = transcriptBox.Text;
+        var text = FinalText;
         if (transcriptStamps.Count == 0) builder.AppendLine(text.TrimEnd());
         for (int i = 0; i < transcriptStamps.Count; i++) {
             var stamp = transcriptStamps[i];
@@ -1968,7 +1978,7 @@ public sealed partial class MainForm : Form {
     }
 
     void AutoSave() {
-        if (transcriptBox.TextLength == 0 && screenNotes.Count == 0 && recordingPath.Length == 0) return;
+        if (transcriptLines.Count == 0 && screenNotes.Count == 0 && recordingPath.Length == 0) return;
         try {
             string path = lastSavedPath.Length > 0 ? lastSavedPath : NextDraftPath();
             var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";

@@ -4,7 +4,7 @@ EchoTrail 是一款面向 Windows x64 的本地优先 AI 会议助手，适合�
 
 ## 开始使用
 
-1. 在 [v2.5.4 发布页](https://github.com/WHY55-code/EchoTrail/releases/tag/v2.5.4) 选择 Windows x64 完整包（含 SenseVoice Small 和异常重识别用的 Paraformer）。完整解压，保持 `EchoTrail.exe` 和 `local-speech` 在同一目录。建议使用 Windows 11 x64。
+1. 在 [v2.5.6 发布页](https://github.com/WHY55-code/EchoTrail/releases/tag/v2.5.6) 选择 Windows x64 完整包（含 SenseVoice Small 和实时预览用的 Paraformer）。完整解压，保持 `EchoTrail.exe` 和 `local-speech` 在同一目录。建议使用 Windows 11 x64。
 2. 双击主程序，分别确认纪要目录和录音目录。默认保存在“文档”下的“会议纪要”和“会议录音”。
 3. 打开「配置 API」，填写自己的 OpenAI 兼容地址、密钥与模型，测试连接并保存。纪要生成依赖该服务。
 4. 在腾讯会议、飞书、钉钉或 Zoom 桌面客户端入会，选择对应音源。点击「声音测试」确认有波形。需要录入自己的声音时勾选「我的麦克风」。
@@ -16,7 +16,7 @@ EchoTrail 是一款面向 Windows x64 的本地优先 AI 会议助手，适合�
 
 ## 记录与回看
 
-- 逐字稿按时间追加。点击发言人标签可以修正姓名。重叠发言和短句可能无法准确区分。
+- 逐字稿默认开启实时预览，正文中的浅色文字约每 12 秒原位修正，定稿后用于纪要和保存。会议开始前可关闭预览。点击发言人标签可以修正姓名。重叠发言和短句可能无法准确区分。
 - 可选择标准纪要、行动项优先或极简摘要。服务暂时不可用时，保留程序运行，恢复连接后可继续补齐。退出后待处理队列会丢失。
 - 「保存原声」默认开启。用「原声回放」打开历史 WAV，可以按时间定位发言。移动文件时保留 WAV 和 Markdown 的相同文件名主干。
 - 截屏分析需要支持图像输入的模型。框选、预览并确认后，所选图片会发给识屏服务。
@@ -62,4 +62,4 @@ Get-Content .\selftest.txt -Encoding UTF8
 
 `src/MainForm.cs` 管理主界面，`Audio.cs` 与 `Recording.cs` 负责音频采集和录制，`Speech.cs` 对接 Python 转写进程，`Api.cs` 调用模型服务。版本号在 `src/AssemblyInfo.cs` 中维护。
 
-提交问题时请附程序版本、Windows 版本、会议客户端和复现步骤。请先移除密钥、参会人信息、会议正文与录音。详见 [v2.5.4 发布说明](RELEASE_NOTES.md)。
+提交问题时请附程序版本、Windows 版本、会议客户端和复现步骤。请先移除密钥、参会人信息、会议正文与录音。详见 [v2.5.6 发布说明](RELEASE_NOTES.md)。

@@ -77,11 +77,14 @@ class UpdateTests {
         TestChannels(Path.GetDirectoryName(zip));
         var settings=SettingsStore.Deserialize("{}");
         Check(!settings.DisableUpdateChecks,"legacy default");
+        Check(settings.InlinePreview,"preview defaults on");
+        settings.InlinePreview=false;
         settings.DisableUpdateChecks=true;
         settings.ApiProfiles.Add(new ApiProfile{Key="test-only"});
         settings.SaveDirectory="minutes";
         settings.RecordingSaveDirectory="audio";
         var copy=SettingsStore.Deserialize(SettingsStore.Serialize(settings));
+        Check(!copy.InlinePreview,"preview setting roundtrip");
         Check(copy.DisableUpdateChecks && copy.ApiProfiles[0].Key=="test-only" && copy.SaveDirectory=="minutes" && copy.RecordingSaveDirectory=="audio","settings roundtrip");
         string dir=Directory.CreateDirectory(Path.Combine(Path.GetFullPath("tests"),Guid.NewGuid().ToString("N"))).FullName;
         string live=Path.Combine(dir,"test.exe"), backup=live+".bak", next=live+".new";
@@ -111,11 +114,32 @@ public sealed partial class MainForm {
         Console.WriteLine("PASS duration boundaries");
 
         using (var f=new MainForm(new AppSettings(),false)) {
+            f.previewToggle.Checked=true;
+            f.BeginPreview();
+            f.ShowDraft(0,"刀客");
+            f.ShowDraft(0,"刀客环境");
+            f.ShowDraft(120,"仅预览不可导出");
+            if(f.transcriptBox.Text.IndexOf("刀客")!=f.transcriptBox.Text.LastIndexOf("刀客") || !f.transcriptBox.ReadOnly)
+                throw new Exception("duplicate preview or editable text");
+            if(!f.transcriptBox.Text.Contains("刀客环境") || f.FinalText.Length!=0) throw new Exception("draft display "+f.transcriptBox.Text+" / "+f.FinalText+" start "+f.draftStart);
+            f.CommitSegment(new Segment {To=TimeSpan.FromSeconds(12)},new System.Collections.Generic.List<SpeechLine>{
+                new SpeechLine{Text="Docker环境",Speaker="会议"}});
+            f.ShowDraft(0,"过期结果");
+            if(f.transcriptBox.Text.Contains("刀客") || f.transcriptBox.Text.Contains("过期结果")
+                || !f.transcriptBox.Text.Contains("仅预览不可导出") || !f.FinalText.Contains("Docker环境")
+                || f.TextToCopy().Contains("仅预览不可导出")) throw new Exception("inline correction");
+            f.RefreshTranscriptNames();
+            if(!f.transcriptBox.Text.Contains("仅预览不可导出")) throw new Exception("redraw");
+            f.ClearPreview(120);
+            if(f.transcriptBox.Text.Contains("仅预览不可导出")) throw new Exception("stale draft");
+            f.ShowDraft(240,"仅预览不可导出");
+            Console.WriteLine("PASS inline replacement and copy");
             var line=new TranscriptLine{Stamp="00:00:10",Source="会议",Text="可能郭宁和，误差4.8%"};
             f.transcriptLines.Add(line);
             f.RefreshTranscriptNames();
             f.notes=f.ReadMinutes("# 模型评审\n摘要：过拟合风险（00:00:10）\n[TERMS]\n词表|机器学习、过拟合\n00:00:10|郭宁和|过拟合\n00:00:10|4.8|9.8\n[/TERMS]","[00:00:10 会议] "+line.Text);
             string md=f.BuildMarkdownFor(null);
+            if(md.Contains("仅预览不可导出")) throw new Exception("preview exported");
             if(!md.StartsWith("# 模型评审") || md.Contains("郭宁和") || !md.Contains("可能过拟合，误差4.8%") || !md.Contains("#t-00-00-10") || md.Contains("TERMS") || !f.terminology.Contains("过拟合")) throw new Exception(md);
             f.cfg.Title="手动标题";
             if(!f.BuildMarkdownFor(null).StartsWith("# 手动标题") || ValidTerm("没有风险","存在风险")) throw new Exception("title or negation");
@@ -125,4 +149,3 @@ public sealed partial class MainForm {
         }
     }
 }
-

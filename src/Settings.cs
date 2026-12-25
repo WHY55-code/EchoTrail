@@ -38,6 +38,7 @@ public class AppSettings {
     public string Title = "";
     public bool DisableUpdateChecks;
     public bool Mic = false;
+    public bool InlinePreview = true;
     public bool KeepAudio = true;
     public string SaveDirectory = "";
     public List<string> PreviousSaveDirectories = new List<string>();

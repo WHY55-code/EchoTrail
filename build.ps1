@@ -16,7 +16,7 @@ try {
     )
     $out = Join-Path $PSScriptRoot 'dist\EchoTrail.exe'
     New-Item -ItemType Directory -Force (Split-Path $out) | Out-Null
-    & $csc /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ /warn:2 `
+    & $csc /nologo /codepage:65001 /target:winexe /platform:x64 /resource:src/preview.py,preview.py /optimize+ /warn:2 `
         "/win32icon:$(Join-Path $PSScriptRoot 'app.ico')" `
         "/win32manifest:$(Join-Path $PSScriptRoot 'app.manifest')" `
         $refs "/out:$out" $sources
