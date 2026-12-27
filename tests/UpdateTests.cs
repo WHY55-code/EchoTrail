@@ -103,6 +103,24 @@ class UpdateTests {
 
 public sealed partial class MainForm {
     internal static void TestReview() {
+        var packs = new AppSettings { EnabledTerms = 7 };
+        var candidates = TermLibrary.Hints(packs, "", "深度雪习，净息差，Aent，GitHbu，代码助手");
+        foreach (var word in new[] {"深度学习", "净息差", "Agent", "GitHub", "Claude Code"})
+            if (!candidates.Split('、').Contains(word)) throw new Exception("missing " + word);
+        if (!TermLibrary.Hints(packs, "", "训练集和数据泄露").Contains("数据泄漏") ||
+            !TermLibrary.Hints(packs, "", "神经网落").Contains("神经网络") ||
+            !TermLibrary.Hints(packs, "", "深度学席").Contains("深度学习") ||
+            !TermLibrary.Hints(packs, "", "神今网络").Contains("神经网络") ||
+            !TermLibrary.Hints(packs, "", "市盈律").Contains("市盈率"))
+            throw new Exception("phonetic matching");
+        packs.EnabledTerms = 4;
+        if (TermLibrary.Hints(packs, "", "Aent 代码").Contains("Agent") ||
+            !ValidTerm("Cloude code", "Claude Code", candidates) ||
+            ValidTerm("不使用", "Claude Code", candidates) ||
+            ValidTerm("错误", "Other Name", candidates))
+            throw new Exception("candidate scope");
+        Console.WriteLine("PASS phonetic, fuzzy, topic and compound terms");
+
         int[] edges = {10,30,60,120};
         string[] ranges = {"100至200","200至400","400至700","700至1200","1200至1800"};
         for (int i=0;i<edges.Length;i++) {

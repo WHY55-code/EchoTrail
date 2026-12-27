@@ -32,6 +32,8 @@ public class AppSettings {
     public string ActiveApiProfileId = "";
     public string ScreenApiProfileId = "";
     public int Style = 0;
+    public int EnabledTerms;
+    public string[] TermOverrides = new string[TermLibrary.Names.Length];
     public int SummaryIntervalSeconds = 30;
     public string Appearance = "";
     public string AudioSource = "tencent";
@@ -112,6 +114,7 @@ public class AppSettings {
 
     public AppSettings Copy() {
         var clone = (AppSettings)MemberwiseClone();
+        clone.TermOverrides = TermOverrides == null ? new string[TermLibrary.Names.Length] : (string[])TermOverrides.Clone();
         clone.ApiProfiles = ApiProfiles.ConvertAll(profile => profile.Copy());
         clone.PreviousSaveDirectories = PreviousSaveDirectories == null
             ? new List<string>() : new List<string>(PreviousSaveDirectories);

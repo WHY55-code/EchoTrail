@@ -5,7 +5,6 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 public sealed partial class MainForm {
-    readonly FlatButton checkUpdate = new FlatButton("检查更新", FlatButton.Kind.Secondary);
     readonly CheckBox daily = new CheckBox();
     bool scheduled, checking, manual;
     Release available;
@@ -32,20 +31,22 @@ public sealed partial class MainForm {
                 MessageBox.Show(this,ex.Message);
             }
         };
-        checkUpdate.Click += delegate {
+        header.CheckUpdate.Click += delegate {
             manual = true;
             scheduled = false;
             if (UpdateBusy) {
                 scheduled = true;
-                checkUpdate.Text = "等待空闲";
-                MessageBox.Show(this,"会议、声音测试或整理结束后将自动检查更新。","EchoTrail " + Release.Current);
+                header.CheckUpdate.Text = "等待空闲";
+                header.ShowUpdateDialog(() => MessageBox.Show(this,"会议、声音测试或整理结束后将自动检查更新。","EchoTrail " + Release.Current));
             } else if (!checking && available == null) CheckRelease();
         };
-        settingsCard.Controls.AddRange(new Control[]{daily,checkUpdate});
+        header.VocabularyClicked += delegate {
+            using (var dialog = new TermForm(cfg, demoMode)) dialog.ShowDialog(this);
+        };
+        settingsCard.Controls.Add(daily);
     }
     void LayoutUpdateRow(int y) {
-        checkUpdate.SetBounds(settingsCard.Width-Ui.S(113),y,Ui.S(101),Ui.S(28));
-        daily.SetBounds(Ui.S(12),y,checkUpdate.Left-Ui.S(16),Ui.S(28));
+        daily.SetBounds(Ui.S(12), y, settingsCard.Width - Ui.S(24), Ui.S(28));
     }
     internal void ScheduleUpdateCheck() {
         scheduled = !cfg.DisableUpdateChecks && Release.Due(Release.CachePath,false);
@@ -60,7 +61,11 @@ public sealed partial class MainForm {
         available = null;
         manual = false;
         scheduled = false;
-        checkUpdate.Text = "检查更新";
+        header.CheckUpdate.Text = "检查更新";
+        header.ShowUpdateDialog(() => ShowRelease(release));
+    }
+
+    void ShowRelease(Release release) {
         using (var dialog = new UpdateForm(release)) {
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
             try {
@@ -74,8 +79,8 @@ public sealed partial class MainForm {
     async void CheckRelease() {
         scheduled = false;
         checking = true;
-        checkUpdate.Enabled = false;
-        checkUpdate.Text = "检查中…";
+        header.CheckUpdate.Enabled = false;
+        header.CheckUpdate.Text = "检查中…";
         try {
             var result = await Release.Latest();
             if (IsDisposed || closing || (!manual && cfg.DisableUpdateChecks)) return;
@@ -83,17 +88,19 @@ public sealed partial class MainForm {
             if (manual && available == null && !UpdateBusy) {
                 string info = result.Target == Release.Current ? "当前已是最新正式版。" :
                     "当前版本 "+Release.Current+" 高于线上正式版 "+result.Target+"，无需更新。";
-                MessageBox.Show(this,info,"EchoTrail " + Release.Current);
+                header.ShowUpdateDialog(() => MessageBox.Show(this,info,"EchoTrail " + Release.Current));
             }
         } catch (Exception ex) {
             AppLog.Warn("检查更新失败",ex);
-            if (manual && !IsDisposed && !UpdateBusy) MessageBox.Show(this,Release.Unavailable,"检查更新失败");
+            if (manual && !IsDisposed && !UpdateBusy)
+                header.ShowUpdateDialog(() => MessageBox.Show(this,Release.Unavailable,"检查更新失败"));
         } finally {
             checking = false;
             if (available == null) manual = false;
             if (!IsDisposed) {
-                checkUpdate.Enabled = true;
-                checkUpdate.Text = available == null ? "检查更新" : "发现新版";
+                header.CheckUpdate.Enabled = true;
+                header.CheckUpdate.RefreshHover();
+                header.CheckUpdate.Text = available == null ? "检查更新" : "发现新版";
             }
         }
     }

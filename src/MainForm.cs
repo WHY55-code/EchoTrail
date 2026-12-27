@@ -902,6 +902,8 @@ public sealed partial class MainForm : Form {
         }
         autoTitle = terminology = "";
         reviewQueued = false;
+        termRecords.Clear();
+        pendingTermEdits = null;
         notes = "";
         screenNotes.Clear();
         meetingModel = "";
@@ -1252,17 +1254,39 @@ public sealed partial class MainForm : Form {
                     remaining--;
                     continue;
                 }
-                string evidence = recentSpeakerContext + fresh;
                 var eligible = new HashSet<string>(seenSpeakers);
                 summaryBatchInFlight = count;
                 summaryRequestClock.Restart();
                 UpdateExportProgress();
-                var updated = await api.SummarizeAsync(notes, fresh, cfg.Style, cfg.Title,
-                    speakerNames.Confirmed(), review ? "" : recentSpeakerContext, terminology, autoTitle, review, clock.Elapsed);
-                if (IsDisposed) return;
+                string hints = "", updated = "";
+                if (pendingTermEdits == null) {
+                    hints = TermLibrary.Hints(cfg, terminology, MeetingTitle + " " + recentSpeakerContext + " " + fresh);
+                    updated = await api.SummarizeAsync(notes, fresh, cfg.Style, cfg.Title,
+                        speakerNames.Confirmed(), review ? "" : recentSpeakerContext, hints, autoTitle, review, clock.Elapsed);
+                    if (IsDisposed) return;
+                    if (review && !closing && cfg.EnabledTerms != 0 && updated.Trim() == "[NO_CONTENT]")
+                        pendingTermEdits = await RecoverTermsAsync(summaryQueue.Peek());
+                    if (IsDisposed) return;
+                }
+                if (pendingTermEdits != null) {
+                    UpdateExportProgress();
+                    fresh = ReviewText(summaryQueue.Peek(), pendingTermEdits.Edits);
+                    updated = await api.SummarizeAsync(notes, fresh, cfg.Style, cfg.Title,
+                        speakerNames.Confirmed(), "", "", autoTitle, true, clock.Elapsed, syncTerms: true);
+                    if (IsDisposed) return;
+                    // A sync response cannot start a second round of transcript changes.
+                    updated = updated.Split(new[] { "[TERMS]" }, StringSplitOptions.None)[0].Trim();
+                }
+                string evidence = recentSpeakerContext + fresh;
+                string previousNotes = notes;
+                notes = ReadMinutes(ApplySpeakerSuggestions(LocalSpeech.ToSimplifiedChinese(updated), evidence, eligible), fresh, hints);
+                if (pendingTermEdits != null) {
+                    if (notes == previousNotes) termRecords.AddRange(pendingTermEdits.Records);
+                    ApplyEdits(pendingTermEdits.Edits);
+                    pendingTermEdits = null;
+                }
                 AppLog.Info("纪要已更新 · " + count + " 段 · API 用时 " + summaryRequestClock.Elapsed.TotalSeconds.ToString("0.0") + " 秒");
                 summaryBatchInFlight = 0;
-                notes = ReadMinutes(ApplySpeakerSuggestions(LocalSpeech.ToSimplifiedChinese(updated), evidence, eligible), fresh);
                 recentSpeakerContext = RecentContext(evidence);
                 meetingModel = api.Model;
                 for (int i = 0; i < count; i++) summaryQueue.Dequeue();
@@ -1779,10 +1803,11 @@ public sealed partial class MainForm : Form {
                 else if (summaryError.Length > 0 && !draining)
                     text = "纪要补齐暂缓" + count + "\n等待自动重试，也可点击「重试待处理」";
                 else
-                    text = (summaryQueue.Peek().StartsWith("\0", StringComparison.Ordinal) ? "正在复核全文并精简纪要" : "正在补齐纪要") + count + (summaryBatchInFlight > 0
+                    text = (checkingTerms ? "正在校对疑似术语" : pendingTermEdits != null ? "正在同步纠错后的纪要" :
+                        summaryQueue.Peek().StartsWith("\0", StringComparison.Ordinal) ? "正在复核全文并精简纪要" : "正在补齐纪要") + count + (summaryBatchInFlight > 0
                         ? "\n等待 API 返回 · 已等 " + FormatDuration(summaryRequestClock.Elapsed)
                         : "\n完成后即可导出完整版本");
-            } else if (!unfinished && notes.Length > 0)
+            } else if (!unfinished && (notes.Length > 0 || termRecords.Count > 0))
                 text = "纪要已补齐，可以导出";
         }
         bool show = text.Length > 0;
@@ -1807,7 +1832,8 @@ public sealed partial class MainForm : Form {
         return (MeetingTitle.Length>0 && notes.Length>0 ? "# "+MeetingTitle+"\n" : "") + NotesBody();
     }
     string NotesBody() {
-        return speakerNames.FormatSummary(notes) + (screenNotes.Count==0 ? "" : "\n\n## 截屏分析\n\n" + string.Join("\n\n",screenNotes));
+        string records = termRecords.Count == 0 ? "" : "\n\n## 术语校对\n\n" + string.Join("\n",termRecords);
+        return speakerNames.FormatSummary(notes) + records + (screenNotes.Count==0 ? "" : "\n\n## 截屏分析\n\n" + string.Join("\n\n",screenNotes));
     }
 
     async Task AnalyzeScreen(bool instant) {

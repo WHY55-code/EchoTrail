@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
     $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -16,7 +16,7 @@ try {
     )
     $out = Join-Path $PSScriptRoot 'dist\EchoTrail.exe'
     New-Item -ItemType Directory -Force (Split-Path $out) | Out-Null
-    & $csc /nologo /codepage:65001 /target:winexe /platform:x64 /resource:src/preview.py,preview.py /optimize+ /warn:2 `
+    & $csc /nologo /codepage:65001 /target:winexe /platform:x64 /resource:src/pinyin.txt,pinyin.txt /resource:src/术语库.txt,terms.txt /resource:src/preview.py,preview.py /optimize+ /warn:2 `
         "/win32icon:$(Join-Path $PSScriptRoot 'app.ico')" `
         "/win32manifest:$(Join-Path $PSScriptRoot 'app.manifest')" `
         $refs "/out:$out" $sources

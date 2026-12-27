@@ -8,7 +8,7 @@ using System.Windows.Forms;
 
 public enum IconKind {
     None, Play, Stop, Sound, Sliders, Copy, Download, Check, Spark, Mic,
-    Refresh, Dot, Eye, EyeOff, Close, ChevronDown, ArrowUpRight
+    Refresh, Dot, Eye, EyeOff, Close, ChevronDown, ArrowUpRight, ChevronUp
 }
 
 /// <summary>Design tokens and GDI+ helpers shared by every control.</summary>
@@ -247,6 +247,10 @@ public static class Ui {
                         g.DrawLine(pen, x + w * 0.24f, y + h * 0.24f, x + w * 0.76f, y + h * 0.76f);
                         g.DrawLine(pen, x + w * 0.76f, y + h * 0.24f, x + w * 0.24f, y + h * 0.76f);
                         break;
+                    case IconKind.ChevronUp:
+                        g.DrawLine(pen, x + w * 0.24f, y + h * 0.6f, x + w * 0.5f, y + h * 0.36f);
+                        g.DrawLine(pen, x + w * 0.76f, y + h * 0.6f, x + w * 0.5f, y + h * 0.36f);
+                        break;
                     case IconKind.ChevronDown:
                         g.DrawLine(pen, x + w * 0.24f, y + h * 0.4f, x + w * 0.5f, y + h * 0.64f);
                         g.DrawLine(pen, x + w * 0.76f, y + h * 0.4f, x + w * 0.5f, y + h * 0.64f);
@@ -358,6 +362,9 @@ public sealed class FlatButton : Control, IButtonControl {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var rect = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
+        var header = Parent as HeaderBar;
+        bool highlight = header != null && header.OpenButton == this || hover && Enabled;
+        bool outline = header == null ? Focused && Enabled : highlight;
         Color textColor;
         switch (kind) {
             case Kind.Primary: {
@@ -391,7 +398,7 @@ public sealed class FlatButton : Control, IButtonControl {
                 textColor = Enabled ? Ui.RedText : Ui.Faint;
                 break;
             case Kind.Ghost:
-                Ui.FillRound(g, rect, Radius, hover && Enabled ? Ui.SoftIndigo : Color.Transparent);
+                Ui.FillRound(g, rect, Radius, highlight ? Ui.SoftIndigo : Color.Transparent);
                 textColor = Enabled ? Ui.Muted : Ui.Faint;
                 break;
             default: {
@@ -421,10 +428,15 @@ public sealed class FlatButton : Control, IButtonControl {
             if (textBounds.Width < desiredTextWidth) flags |= TextFormatFlags.EndEllipsis;
             TextRenderer.DrawText(g, Text, font, textBounds, textColor, flags);
         }
-        if (Focused && Enabled) {
+        if (outline) {
             using (var path = Ui.RoundPath(new RectangleF(2.5f, 2.5f, Width - 5f, Height - 5f), Math.Max(2, Radius - 2)))
             using (var pen = new Pen(Color.FromArgb(kind == Kind.Primary ? 90 : 60, kind == Kind.Primary ? Ui.Palette.PrimaryInk : textColor), 1f)) g.DrawPath(pen, path);
         }
+    }
+
+    internal void RefreshHover() {
+        hover = IsHandleCreated && ClientRectangle.Contains(PointToClient(MousePosition));
+        Invalidate();
     }
 
     protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
@@ -970,17 +982,43 @@ public sealed class EmptyState : Control {
 
 /// <summary>Main window title and settings shortcuts.</summary>
 public sealed class HeaderBar : Control {
+    internal readonly FlatButton Vocabulary = new FlatButton("术语库", FlatButton.Kind.Ghost);
+    internal readonly FlatButton CheckUpdate = new FlatButton("检查更新", FlatButton.Kind.Ghost);
+    readonly FlatButton[] actions;
     readonly FlatButton apiButton = new FlatButton("配置 API", FlatButton.Kind.Ghost);
     readonly FlatButton appearanceButton = new FlatButton("外观", FlatButton.Kind.Ghost);
 
     public HeaderBar() {
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-        apiButton.BackColor = appearanceButton.BackColor = Color.Transparent;
-        apiButton.Radius = appearanceButton.Radius = Ui.S(6);
-        Controls.AddRange(new Control[] { apiButton, appearanceButton });
-        apiButton.Click += delegate { if (ApiSettingsClicked != null) ApiSettingsClicked(this, EventArgs.Empty); };
-        appearanceButton.Click += delegate { if (AppearanceClicked != null) AppearanceClicked(this, EventArgs.Empty); };
+        actions = new[] { CheckUpdate, Vocabulary, apiButton, appearanceButton };
+        foreach (var button in actions) {
+            button.BackColor = Color.Transparent;
+            button.Radius = Ui.S(6);
+            Controls.Add(button);
+        }
+        apiButton.Click += delegate { ShowFor(apiButton, ApiSettingsClicked); };
+        appearanceButton.Click += delegate { ShowFor(appearanceButton, AppearanceClicked); };
+        Vocabulary.Click += delegate { ShowFor(Vocabulary, VocabularyClicked); };
         Height = Ui.S(44);
+    }
+
+    internal FlatButton OpenButton { get; private set; }
+    internal event EventHandler VocabularyClicked;
+
+    void ShowFor(FlatButton button, EventHandler open) {
+        if (open == null) return;
+        OpenButton = button;
+        button.Refresh();
+        try {
+            open(this, EventArgs.Empty);
+        } finally {
+            OpenButton = null;
+            if (!IsDisposed) foreach (var action in actions) action.RefreshHover();
+        }
+    }
+
+    internal void ShowUpdateDialog(Action show) {
+        ShowFor(CheckUpdate, delegate { show(); });
     }
 
     public event EventHandler ApiSettingsClicked;
@@ -988,14 +1026,17 @@ public sealed class HeaderBar : Control {
 
     protected override void OnResize(EventArgs e) {
         base.OnResize(e);
-        bool compact = Width < Ui.S(400);
-        int right = Width - Ui.S(compact ? 10 : 16);
-        int buttonHeight = Ui.S(34);
-        int y = (Height - buttonHeight) / 2;
-        int appearanceWidth = Ui.S(compact ? 60 : 76);
-        int apiWidth = Ui.S(compact ? 82 : 100);
-        appearanceButton.SetBounds(right - appearanceWidth, y, appearanceWidth, buttonHeight);
-        apiButton.SetBounds(appearanceButton.Left - Ui.S(compact ? 8 : 12) - apiWidth, y, apiWidth, buttonHeight);
+        if (actions == null) return;
+        int inset = Ui.S(Width < Ui.S(500) ? 6 : 16);
+        int reserved = Width < Ui.S(380) ? inset : Ui.S(Width < Ui.S(500) ? 48 : 150);
+        int gap = Ui.S(Width < Ui.S(500) ? 2 : 6);
+        int width = Math.Min(Ui.S(96), (Width - inset - reserved - gap * 3) / 4);
+        int height = Ui.S(34);
+        int left = Width - inset - width * 4 - gap * 3;
+        foreach (var button in actions) {
+            button.SetBounds(left, (Height - height) / 2, width, height);
+            left += width + gap;
+        }
     }
 
     protected override void OnPaint(PaintEventArgs e) {
@@ -1004,6 +1045,7 @@ public sealed class HeaderBar : Control {
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
         using (var brush = new SolidBrush(Ui.MainChrome)) g.FillRectangle(brush, ClientRectangle);
         using (var pen = new Pen(Ui.Line)) g.DrawLine(pen, 0, Height - 1, Width, Height - 1);
+        if (actions[0].Left < Ui.S(44)) return;
         int logoSize = Ui.S(26);
         var logo = new RectangleF(Ui.S(12), (Height - logoSize) / 2f, logoSize, logoSize);
         Ui.FillRound(g, logo, Ui.S(6), Ui.Indigo);
@@ -1015,7 +1057,8 @@ public sealed class HeaderBar : Control {
             Ui.FillRound(g, new RectangleF(bx, logo.Y + (logo.Height - bh) / 2f, bw, bh), bw / 2f, Ui.Palette.PrimaryInk);
         }
         int textX = (int)logo.Right + Ui.S(12);
-        int textW = Math.Max(1, apiButton.Left - textX - Ui.S(8));
+        int textW = actions[0].Left - textX - Ui.S(8);
+        if (textW < Ui.S(92)) return;
         Ui.Text(g, "EchoTrail", Ui.F(12f, FontStyle.Bold), Ui.Ink,
             new RectangleF(textX, 0, textW, Height), StringAlignment.Near, StringAlignment.Center);
     }
