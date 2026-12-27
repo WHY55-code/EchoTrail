@@ -5,5 +5,5 @@ using System.Reflection;
 [assembly: AssemblyDescription("本机转写 · AI 实时整理的会议纪要工具")]
 [assembly: AssemblyCompany("")]
 [assembly: AssemblyCopyright("")]
-[assembly: AssemblyVersion("2.5.7.0")]
-[assembly: AssemblyFileVersion("2.5.7.0")]
+[assembly: AssemblyVersion("2.5.8.0")]
+[assembly: AssemblyFileVersion("2.5.8.0")]

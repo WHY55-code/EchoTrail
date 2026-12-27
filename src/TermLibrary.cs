@@ -129,10 +129,12 @@ internal sealed class TermForm : Form {
             editors[i].TextChanged += delegate { Inspect(); };
             enabled[i].CheckedChanged += delegate { Inspect(); };
         }
-        feedback.Dock = DockStyle.Bottom;
-        feedback.Height = Ui.S(50);
+        var messages = new Panel { Dock = DockStyle.Bottom, Height = Ui.S(50), AutoScroll = true };
         feedback.TextAlign = ContentAlignment.MiddleLeft;
-        feedback.AutoEllipsis = true;
+        feedback.UseMnemonic = false;
+        messages.Controls.Add(feedback);
+        messages.SizeChanged += delegate { LayoutFeedback(messages); };
+        feedback.TextChanged += delegate { LayoutFeedback(messages); };
         var actions = new FlowLayoutPanel {
             Dock = DockStyle.Bottom, Height = Ui.S(42), FlowDirection = FlowDirection.RightToLeft
         };
@@ -143,8 +145,20 @@ internal sealed class TermForm : Form {
         save.Click += delegate { SaveChanges(); };
         actions.Controls.AddRange(new Control[] { save, cancel });
         list.Resize += delegate { ResizeEditor(); };
-        Controls.AddRange(new Control[] { list, feedback, actions });
+        Controls.AddRange(new Control[] { list, messages, actions });
         Inspect();
+    }
+
+    void LayoutFeedback(Panel messages) {
+        messages.AutoScrollPosition = Point.Empty;
+        int width = Math.Max(1, messages.Width);
+        int height = feedback.GetPreferredSize(new Size(width, 0)).Height;
+        messages.Height = Math.Max(Ui.S(50), Math.Min(Ui.S(96), height + Ui.S(6)));
+        if (height > messages.Height) {
+            width = Math.Max(1, width - SystemInformation.VerticalScrollBarWidth);
+            height = feedback.GetPreferredSize(new Size(width, 0)).Height;
+        }
+        feedback.Size = new Size(width, Math.Max(messages.Height, height));
     }
 
     int DialogHeight() {
@@ -189,7 +203,7 @@ internal sealed class TermForm : Form {
             foreach (var word in TermLibrary.Parse(editors[i].Text)) {
                 string key = TermLibrary.Key(word);
                 if (unique.ContainsKey(key)) {
-                    repeats.Add(TermLibrary.Names[i] + "已有「" + unique[key] + "」");
+                    repeats.Add(TermLibrary.Names[i] + "已经有「" + unique[key] + "」");
                     continue;
                 }
                 unique.Add(key, word);
@@ -198,16 +212,16 @@ internal sealed class TermForm : Form {
                 int other;
                 if (!owners.TryGetValue(key, out other)) owners[key] = i;
                 else if (!initial[i].Contains(key) || !initial[other].Contains(key)) {
-                    repeats.Add("「" + word + "」同时在" + TermLibrary.Names[other] + "和" + TermLibrary.Names[i]);
+                    int existing = initial[i].Contains(key) ? i : other;
+                    repeats.Add(TermLibrary.Names[existing] + "已经有「" + word + "」");
                 }
             }
             counts[i].Text = words.Count + " 个术语";
             if (!words.SequenceEqual(TermLibrary.Defaults[i])) edits[i] = string.Join("\n", words);
         }
-        feedback.ForeColor = repeats.Count == 0 ? Ui.Body : Ui.Amber;
+        feedback.ForeColor = repeats.Count == 0 ? Ui.Body : (Ui.Palette.Dark ? Ui.Amber : Ui.AmberText);
         feedback.Text = "已启用 " + active.Count + " 个不同术语" +
-            (repeats.Count == 0 ? "" : "  ·  " + repeats.Count + " 处重复，包内合并，跨包仅生效一次\r\n" +
-            string.Join("，", repeats.Distinct().Take(3)));
+            (repeats.Count == 0 ? "" : Environment.NewLine + repeats.Count + " 处重复，" + string.Join("，", repeats));
         return edits;
     }
 
