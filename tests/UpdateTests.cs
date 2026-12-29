@@ -103,6 +103,14 @@ class UpdateTests {
 
 public sealed partial class MainForm {
     internal static void TestReview() {
+        var prompt = typeof(MinutesApi).GetMethod("SystemPrompt", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+        string[] markers = {"跨章节去重","第一人称主动承诺","每条只讲一件事"};
+        foreach (bool sync in new[]{true,false}) for(int i=0;i<3;i++) {
+            string value=(string)prompt.Invoke(null,new object[]{i,TimeSpan.FromMinutes(36),sync});
+            for(int j=0;j<3;j++) if(value.Contains(markers[j])!=(i==j)) throw new Exception("mixed style rules");
+            if(i==1 && (!value.Contains("建议与待确认") || !value.Contains("截止栏"))) throw new Exception("assignment rules");
+        }
+        Console.WriteLine("PASS separate style instructions");
         var packs = new AppSettings { EnabledTerms = 7 };
         var candidates = TermLibrary.Hints(packs, "", "深度雪习，净息差，Aent，GitHbu，代码助手");
         foreach (var word in new[] {"深度学习", "净息差", "Agent", "GitHub", "Claude Code"})

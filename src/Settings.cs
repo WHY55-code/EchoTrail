@@ -33,6 +33,7 @@ public class AppSettings {
     public string ScreenApiProfileId = "";
     public int Style = 0;
     public int EnabledTerms;
+    public bool GroupedTerms;
     public string[] TermOverrides = new string[TermLibrary.Names.Length];
     public int SummaryIntervalSeconds = 30;
     public string Appearance = "";

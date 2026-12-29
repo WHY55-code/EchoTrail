@@ -12,12 +12,13 @@ internal static class TermLibrary {
 
     static readonly char[] Separators = "\r\n\t,，、;；".ToCharArray();
 
-    internal static readonly string[][] Defaults = Load();
+    internal static readonly string[] Layouts = Load();
+    internal static readonly string[][] Defaults = Layouts.Select(layout => Parse(layout).ToArray()).ToArray();
 
-    static string[][] Load() {
+    static string[] Load() {
         using (var reader = new StreamReader(typeof(TermLibrary).Assembly.GetManifestResourceStream("terms.txt"))) {
             var sections = Regex.Split(reader.ReadToEnd(), @"(?m)^\[[^\r\n]+\]\s*");
-            return Names.Select((name, index) => Parse(sections[index + 1]).ToArray()).ToArray();
+            return Names.Select((name, index) => sections[index + 1].Trim().Replace("\r", "")).ToArray();
         }
     }
 
@@ -36,6 +37,32 @@ internal static class TermLibrary {
         var edits = settings.TermOverrides;
         return edits == null || index >= edits.Length || edits[index] == null
             ? Defaults[index] : Parse(edits[index]).ToArray();
+    }
+
+    internal static string Display(AppSettings settings, int index) {
+        var edits = settings.TermOverrides;
+        var template = Layouts[index];
+        if (edits == null || index >= edits.Length || edits[index] == null) return template;
+        string saved = edits[index].Replace("\r", "");
+        if (settings.GroupedTerms) return saved;
+
+        // Older clients saved one term per line. Keep deletions and custom terms.
+        var words = Parse(saved).ToArray();
+        var remaining = new HashSet<string>(words);
+        if (index == 1 && remaining.Contains("environment"))
+            template = template.Replace("配置文件、YAML", "配置文件、YAML、environment");
+        var grouped = Format(template, remaining.Remove);
+        return (grouped + "\n" + string.Join("\n", words.Where(remaining.Contains))).Trim();
+    }
+
+    internal static string Format(string text, Func<string, bool> include) {
+        var lines = new List<string>();
+        foreach (var line in text.Split('\n')) {
+            var row = Parse(line).Where(include).ToArray();
+            if (row.Length > 0) lines.Add(string.Join("、", row));
+            else if (line.Trim().Length == 0 && lines.Count > 0 && lines.Last() != "") lines.Add("");
+        }
+        return string.Join("\n", lines).Trim();
     }
 
     internal static string Hints(AppSettings settings, string current, string evidence) {
@@ -91,10 +118,10 @@ internal sealed class TermForm : Form {
                 Anchor = AnchorStyles.Left, Checked = (settings.EnabledTerms & (1 << i)) != 0
             };
             editors[i] = new TextBox {
-                Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Both, WordWrap = false,
+                Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Vertical, WordWrap = true,
                 AccessibleName = TermLibrary.Names[i] + "词表", Dock = DockStyle.Top,
                 BackColor = Ui.Content, ForeColor = Ui.Ink, MaxLength = 0,
-                Text = string.Join(Environment.NewLine, words)
+                Text = TermLibrary.Display(settings, i).Replace("\n", Environment.NewLine)
             };
             counts[i] = new Label {
                 ForeColor = Ui.Muted, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight
@@ -199,15 +226,13 @@ internal sealed class TermForm : Form {
         var repeats = new List<string>();
         for (int i = 0; i < editors.Length; i++) {
             var unique = new Dictionary<string, string>();
-            var words = new List<string>();
-            foreach (var word in TermLibrary.Parse(editors[i].Text)) {
+            var layout = TermLibrary.Format(editors[i].Text, word => {
                 string key = TermLibrary.Key(word);
                 if (unique.ContainsKey(key)) {
                     repeats.Add(TermLibrary.Names[i] + "已经有「" + unique[key] + "」");
-                    continue;
+                    return false;
                 }
                 unique.Add(key, word);
-                words.Add(word);
                 if (enabled[i].Checked) active.Add(key);
                 int other;
                 if (!owners.TryGetValue(key, out other)) owners[key] = i;
@@ -215,9 +240,10 @@ internal sealed class TermForm : Form {
                     int existing = initial[i].Contains(key) ? i : other;
                     repeats.Add(TermLibrary.Names[existing] + "已经有「" + word + "」");
                 }
-            }
-            counts[i].Text = words.Count + " 个术语";
-            if (!words.SequenceEqual(TermLibrary.Defaults[i])) edits[i] = string.Join("\n", words);
+                return true;
+            });
+            counts[i].Text = unique.Count + " 个术语";
+            if (layout != TermLibrary.Layouts[i]) edits[i] = layout;
         }
         feedback.ForeColor = repeats.Count == 0 ? Ui.Body : (Ui.Palette.Dark ? Ui.Amber : Ui.AmberText);
         feedback.Text = "已启用 " + active.Count + " 个不同术语" +
@@ -228,6 +254,7 @@ internal sealed class TermForm : Form {
     void SaveChanges() {
         var copy = settings.Copy();
         copy.TermOverrides = Inspect();
+        copy.GroupedTerms = true;
         copy.EnabledTerms = 0;
         for (int i = 0; i < enabled.Length; i++)
             if (enabled[i].Checked) copy.EnabledTerms |= 1 << i;
@@ -239,6 +266,7 @@ internal sealed class TermForm : Form {
         }
         settings.EnabledTerms = copy.EnabledTerms;
         settings.TermOverrides = copy.TermOverrides;
+        settings.GroupedTerms = copy.GroupedTerms;
         DialogResult = DialogResult.OK;
     }
 }
